@@ -21,7 +21,7 @@ import tts160_types as tt
 import variable_logger as vl
 
 PARSE_ERROR_MESSAGE = "Expected binary response for v357 query, got text: ERROR:PARSE_ERROR\n"
-SINGLES = ["X4", "X5", "X6", "X7"]
+SINGLES = ["X4", "X5", "X6", "X7", "X8", "X9", "C26"]
 
 
 class FakeWire:
@@ -135,6 +135,9 @@ def run_polls(obj, clock, count, start=0):
 
 
 GAP = ("wait", 0.02)
+# The ids polled after X7 since build 3 Task 11, and a build-3 mount's answers to them.
+NEW_CALLS = [["X8"], ["X9"], ["C26"]]
+NEW_REPLIES = {b":*!G X8#": b"BINARY:B\n\xc8", b":*!G X9#": b"BINARY:B\n\x01", b":*!G C26#": b"BINARY:B\n\x03"}
 
 
 # ---------------------------------------------------------------- types (the contract copy)
@@ -142,10 +145,10 @@ GAP = ("wait", 0.02)
 def test_types_gain_x6_as_int32_and_x7_as_uint8():
     assert tt.ComputedVar.CABLE_REF_TICKS == 6
     assert tt.ComputedVar.CLOCK_VALID == 7
-    assert [m.value for m in tt.ComputedVar] == [1, 2, 3, 4, 5, 6, 7]
+    assert [m.value for m in tt.ComputedVar] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
     assert tt.VARIABLE_TYPES[("X", 6)] == "i"
     assert tt.VARIABLE_TYPES[("X", 7)] == "B"
-    assert ("X", 8) not in tt.VARIABLE_TYPES
+    assert ("X", 10) not in tt.VARIABLE_TYPES
 
 
 def test_static_format_path_decodes_a_negative_x6():
@@ -178,6 +181,7 @@ def test_logger_over_the_wire_writes_a_negative_x6_and_x7(manager, mock_serial_p
         b":*!G X5#": b"BINARY:1H\n" + struct.pack("<H", 90),
         b":*!G X6#": b"BINARY:1i\n" + struct.pack("<i", -123456),
         b":*!G X7#": b"BINARY:1B\n" + b"\x01",
+        **NEW_REPLIES,
     })
     obj = vl.VariableLogger(manager.query_variables, ["T1"], 1.0, str(tmp_path), logging.getLogger("t"),
                             clock=Mock(return_value=0.0), wait=Mock(return_value=False))
@@ -188,18 +192,19 @@ def test_logger_over_the_wire_writes_a_negative_x6_and_x7(manager, mock_serial_p
         obj.poll_once()
     finally:
         obj.stop()
-    assert wire.written == [b":*!G T1,X3#", b":*!G X4#", b":*!G X5#", b":*!G X6#", b":*!G X7#"]
+    assert wire.written == [b":*!G T1,X3#", b":*!G X4#", b":*!G X5#", b":*!G X6#", b":*!G X7#",
+                            b":*!G X8#", b":*!G X9#", b":*!G C26#"]
     row = read_dicts(obj)[0]
     assert (row["T1"], row["X3"], row["X4"], row["X5"], row["X6"], row["X7"]) == \
         ("1.5", "2000", "1400", "90", "-123456", "1")
-    assert (row["queries"], row["failed"], row["error"]) == ("5", "0", "")
+    assert (row["queries"], row["failed"], row["error"]) == ("8", "0", "")
 
 
 # ---------------------------------------------------------------- header, list, order
 
 def test_header_is_exact():
     assert vl.header_row(["T1", "T2"]) == ["utc", "elapsed_s", "T1", "T2", "X3", "X4", "X5", "X6", "X7",
-                                           "queries", "failed", "error"]
+                                           "X8", "X9", "C26", "queries", "failed", "error"]
 
 
 @pytest.mark.parametrize("fixed", ["X6", "X7"])
@@ -212,7 +217,7 @@ def test_x3_stays_in_the_chunk_and_x4_to_x7_are_one_id_per_query(make):
     mount = Mount()
     obj, _ = make(mount)
     obj.poll_once()
-    assert mount.calls == [["T1", "T2", "X3"], ["X4"], ["X5"], ["X6"], ["X7"]]
+    assert mount.calls == [["T1", "T2", "X3"], ["X4"], ["X5"], ["X6"], ["X7"], *NEW_CALLS]
     rows = read_rows(obj)
     assert len(rows[1]) == len(rows[0])
 
@@ -223,7 +228,7 @@ def test_x4_query_is_followed_by_the_gap_before_the_next_query(make):
     mount = Mount()
     obj, _ = make(mount)
     obj.poll_once()
-    assert mount.events == [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"]]
+    assert mount.events == [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"], *NEW_CALLS]
 
 
 @pytest.mark.parametrize("outcome", [400, parse_error(), TimeoutError("lost"), ResponseError("garbled")],
@@ -235,12 +240,12 @@ def test_x4_gap_is_skipped_only_for_queue_wait_timeout(make, outcome):
     if isinstance(outcome, TimeoutError):
         assert mount.events == [["T1", "T2", "X3"], ["X4"]]
     else:
-        assert mount.events == [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"]]
+        assert mount.events == [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"], *NEW_CALLS]
 
 
 def test_the_gap_follows_x4_when_x5_to_x7_are_absent(make):
     """With nothing after X4 in the poll, the next query is the next poll's chunk: the gap still holds."""
-    mount = Mount(scripts={v: [parse_error(), parse_error()] for v in ("X5", "X6", "X7")})
+    mount = Mount(scripts={v: [parse_error(), parse_error()] for v in ("X5", "X6", "X7", "X8", "X9", "C26")})
     obj, clock = make(mount)
     run_polls(obj, clock, 4)
     assert mount.events[-6:] == [["T1", "T2", "X3"], ["X4"], GAP, ["T1", "T2", "X3"], ["X4"], GAP]
@@ -255,7 +260,7 @@ def test_the_gap_follows_x4_on_the_back_off_path(make):
     obj.poll_once()  # second X4 failure: immediately back off again
     clock.return_value = obj._next_due
     obj.poll_once()  # successful probe
-    per_poll = [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"]]
+    per_poll = [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"], *NEW_CALLS]
     assert mount.events == [["T1", "T2", "X3"], ["X4"]] * 2 + per_poll
 
 
@@ -263,7 +268,7 @@ def test_no_gap_when_x4_is_absent(make):
     mount = Mount(scripts={"X4": [parse_error(), parse_error()]})
     obj, clock = make(mount)
     run_polls(obj, clock, 3)
-    assert mount.events[-4:] == [["T1", "T2", "X3"], ["X5"], ["X6"], ["X7"]]
+    assert mount.events[-7:] == [["T1", "T2", "X3"], ["X5"], ["X6"], ["X7"], *NEW_CALLS]
 
 
 def test_the_gap_is_at_least_20_ms_on_the_real_clock(tmp_path):
@@ -283,7 +288,7 @@ def test_the_gap_is_at_least_20_ms_on_the_real_clock(tmp_path):
         assert obj.start()
     try:
         obj.poll_once()
-        obj._absent.update({"X5", "X6", "X7"})  # the next query is now the next poll's chunk
+        obj._absent.update({"X5", "X6", "X7", "X8", "X9", "C26"})  # the next query is now the next poll's chunk
         for when in (1.0, 2.0):
             clock.return_value = when
             obj.poll_once()
@@ -308,18 +313,19 @@ def test_stop_during_the_gap_writes_no_row_and_asks_nothing_more(make):
 def test_build_1_drops_x6_and_x7_and_keeps_polling_x3_to_x5(make, caplog):
     mount = Mount(values={"X3": 3000},
                   scripts={"X4": [401, 402, 403, 404], "X5": [51, 52, 53, 54],
-                           "X6": [parse_error(), parse_error()], "X7": [parse_error(), parse_error()]})
+                           "X6": [parse_error(), parse_error()], "X7": [parse_error(), parse_error()],
+                           **{v: [parse_error(), parse_error()] for v in ("X8", "X9", "C26")}})
     obj, clock = make(mount)
     with caplog.at_level(logging.INFO, logger="t"):
         run_polls(obj, clock, 4)
-    assert mount.calls == ([["T1", "T2", "X3"], ["X4"], ["X5"], ["X6"], ["X7"]] * 2
+    assert mount.calls == ([["T1", "T2", "X3"], ["X4"], ["X5"], ["X6"], ["X7"], *NEW_CALLS] * 2
                            + [["T1", "T2", "X3"], ["X4"], ["X5"]] * 2)
-    assert obj._absent == {"X6", "X7"}
+    assert obj._absent == {"X6", "X7", "X8", "X9", "C26"}
     rows = read_dicts(obj)
     assert [(r["X3"], r["X4"], r["X5"], r["X6"], r["X7"]) for r in rows] == \
         [("3000", f"40{i}", f"5{i}", "absent", "absent") for i in range(1, 5)]
     assert [(r["queries"], r["failed"], r["error"]) for r in rows] == \
-        [("5", "0", "")] * 2 + [("3", "0", "")] * 2
+        [("8", "0", "")] * 2 + [("3", "0", "")] * 2
     assert [float(r["elapsed_s"]) for r in rows] == [0.0, 1.0, 2.0, 3.0]  # no back-off
     assert obj._consecutive_failures == 0
     for variable in ("X6", "X7"):
@@ -354,7 +360,7 @@ def test_queries_and_failed_on_a_clean_row(make):
     obj, _ = make(Mount())
     obj.poll_once()
     row = read_dicts(obj)[0]
-    assert (row["queries"], row["failed"], row["error"]) == ("5", "0", "")
+    assert (row["queries"], row["failed"], row["error"]) == ("8", "0", "")
 
 
 def test_queries_and_failed_on_a_failed_chunk(make):
@@ -370,21 +376,21 @@ def test_queries_and_failed_on_a_failed_single_id(make):
     obj, _ = make(Mount(scripts={"X5": [TimeoutError("lost")]}))
     obj.poll_once()
     row = read_dicts(obj)[0]
-    assert (row["queries"], row["failed"], row["error"]) == ("5", "1", "X5 TimeoutError: lost")
+    assert (row["queries"], row["failed"], row["error"]) == ("8", "1", "X5 TimeoutError: lost")
 
 
 def test_queries_and_failed_on_an_absent_id(make):
     """A not-found answer is sent and is an answer (not failed); a dropped id is not counted."""
     obj, clock = make(Mount(scripts={"X7": [parse_error(), parse_error()]}))
     run_polls(obj, clock, 3)
-    assert [(r["queries"], r["failed"]) for r in read_dicts(obj)] == [("5", "0"), ("5", "0"), ("4", "0")]
+    assert [(r["queries"], r["failed"]) for r in read_dicts(obj)] == [("8", "0"), ("8", "0"), ("7", "0")]
 
 
 def test_format_row_places_queries_and_failed_before_error():
     from datetime import datetime, timezone
     t = datetime(2026, 1, 2, tzinfo=timezone.utc)
     row = vl.format_row(t, 0.0, ["T1"], {"T1": 1, "X6": -5, "X7": 0}, "e", queries=5, failed=1)
-    assert row == ["2026-01-02T00:00:00.000Z", "0.000", "1", "", "", "", "-5", "0", "5", "1", "e"]
+    assert row == ["2026-01-02T00:00:00.000Z", "0.000", "1", "", "", "", "-5", "0", "", "", "", "5", "1", "e"]
     assert len(row) == len(vl.header_row(["T1"]))
 
 
@@ -396,7 +402,7 @@ def test_a_not_found_x6_and_x7_write_absent(make):
     obj.poll_once()
     row = read_dicts(obj)[0]
     assert (row["X4"], row["X5"], row["X6"], row["X7"]) == ("7", "7", "absent", "absent")
-    assert (row["queries"], row["failed"], row["error"]) == ("5", "0", "")
+    assert (row["queries"], row["failed"], row["error"]) == ("8", "0", "")
     assert obj._strikes["X6"] == 1 and obj._absent == set()  # one strike: still asked
 
 
@@ -406,7 +412,7 @@ def test_an_id_after_two_strikes_writes_absent_without_being_asked(make):
     run_polls(obj, clock, 3)
     assert mount.calls.count(["X6"]) == 2
     assert [r["X6"] for r in read_dicts(obj)] == ["absent"] * 3
-    assert [r["queries"] for r in read_dicts(obj)] == ["5", "5", "4"]
+    assert [r["queries"] for r in read_dicts(obj)] == ["8", "8", "7"]
 
 
 def test_a_failed_single_id_query_leaves_its_cell_blank(make):
@@ -415,7 +421,7 @@ def test_a_failed_single_id_query_leaves_its_cell_blank(make):
     obj.poll_once()
     row = read_dicts(obj)[0]
     assert (row["X4"], row["X5"], row["X6"], row["X7"]) == ("", "7", "", "7")
-    assert (row["queries"], row["failed"]) == ("5", "2")
+    assert (row["queries"], row["failed"]) == ("8", "2")
     assert mount.calls == [["T1", "T2", "X3"], *[[v] for v in SINGLES]]
 
 
@@ -508,8 +514,8 @@ def test_wire_answers_count_one_without_failure(manager, mock_serial_port, make,
     obj, _ = make(query)
     obj.poll_once()
     row = read_dicts(obj)[0]
-    assert (row["queries"], row["failed"], row["error"]) == ("5", "0", "")
-    assert [(r.attempts, r.failed) for r in records] == [(1, 0)] * 5
+    assert (row["queries"], row["failed"], row["error"]) == ("8", "0", "")
+    assert [(r.attempts, r.failed) for r in records] == [(1, 0)] * 8
     assert row["X4"] == ("absent" if not_found else "7")
     assert wire.written == [b":*!G T1,T2,X3#", *[f":*!G {v}#".encode() for v in SINGLES]]
 
@@ -531,9 +537,9 @@ def test_row_sums_attempts_across_all_chunks_and_single_ids(manager, mock_serial
     finally:
         manager._stop_worker()
     row = read_dicts(obj)[0]
-    assert (row["queries"], row["failed"], row["error"]) == ("20", "13", "")
+    assert (row["queries"], row["failed"], row["error"]) == ("23", "13", "")
     assert wire.written == commands
-    assert mock_serial_port.write.call_count == 20
+    assert mock_serial_port.write.call_count == 23
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["direct", "queued"])
@@ -622,7 +628,7 @@ def test_injected_query_does_not_reuse_an_earlier_transport_record(manager, mock
     obj, _ = make(Mount())
     obj.poll_once()
     row = read_dicts(obj)[0]
-    assert (row["queries"], row["failed"], row["error"]) == ("5", "0", "")
+    assert (row["queries"], row["failed"], row["error"]) == ("8", "0", "")
 
 
 @pytest.mark.parametrize("failure", [TimeoutError("lost"), ResponseError("garbled"), ts.ConnectionError("offline")])
@@ -634,7 +640,7 @@ def test_x4_only_queue_wait_timeout_skips_remaining_ids_and_backs_off_immediatel
     assert row["error"] == f"X4 {type(failure).__name__}: {failure}"
     if isinstance(failure, TimeoutError):
         assert mount.calls == [["T1", "T2", "X3"], ["X4"]]
-        assert [row[v] for v in SINGLES] == [""] * 4
+        assert [row[v] for v in SINGLES] == [""] * 7
         assert (row["queries"], row["failed"]) == ("2", "1")
         assert obj._after_backoff and obj._next_due == vl.BACKOFF_S
         for when in (1.0, vl.BACKOFF_S - 0.001):
@@ -643,9 +649,9 @@ def test_x4_only_queue_wait_timeout_skips_remaining_ids_and_backs_off_immediatel
             assert len(mount.calls) == 2
             assert len(read_dicts(obj)) == 1
     else:
-        assert mount.events == [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"]]
-        assert [row[v] for v in SINGLES] == ["", "7", "7", "7"]
-        assert (row["queries"], row["failed"]) == ("5", "1")
+        assert mount.events == [["T1", "T2", "X3"], ["X4"], GAP, ["X5"], ["X6"], ["X7"], *NEW_CALLS]
+        assert [row[v] for v in SINGLES] == ["", *["7"] * 6]
+        assert (row["queries"], row["failed"]) == ("8", "1")
         assert not obj._after_backoff and obj._next_due == 1.0
     previous_calls = len(mount.calls)
     clock.return_value = obj._next_due
@@ -659,8 +665,8 @@ def test_ordinary_x4_failure_keeps_dropped_ids_absent_and_queries_live_ids(make)
     obj, clock = make(mount)
     run_polls(obj, clock, 3)
     row = read_dicts(obj)[-1]
-    assert [row[v] for v in SINGLES] == ["", "7", "absent", "7"]
-    assert mount.calls[-4:] == [["T1", "T2", "X3"], ["X4"], ["X5"], ["X7"]]
+    assert [row[v] for v in SINGLES] == ["", "7", "absent", "7", "7", "7", "7"]
+    assert mount.calls[-7:] == [["T1", "T2", "X3"], ["X4"], ["X5"], ["X7"], *NEW_CALLS]
     assert mount.calls.count(["X6"]) == 2
     assert obj._absent == {"X6"}  # retain session state
 
@@ -682,6 +688,7 @@ def test_invalid_wire_answer_counts_final_attempt_as_failed(manager, mock_serial
         b":*!G T1,T2,X3#": b"BINARY:2fH\n" + struct.pack("<2fH", 1, 2, 3), command: reply,
         b":*!G X5#": b"BINARY:H\n" + struct.pack("<H", 5),
         b":*!G X6#": b"BINARY:i\n" + struct.pack("<i", -6), b":*!G X7#": b"BINARY:B\n\x01",
+        **NEW_REPLIES,
     })
     fail_writes(mock_serial_port, wire, {command: wire_failures})
     target_records = []
@@ -698,7 +705,7 @@ def test_invalid_wire_answer_counts_final_attempt_as_failed(manager, mock_serial
     row = read_dicts(obj)[0]
     assert row["error"].startswith("ResponseError:" if case == "chunk_parse_error" else "X4 ResponseError:")
     assert int(row["failed"]) == wire_failures + 1
-    assert int(row["queries"]) == wire_failures + (1 if case == "chunk_parse_error" else 5)
+    assert int(row["queries"]) == wire_failures + (1 if case == "chunk_parse_error" else 8)
     record, = target_records
     assert (record.attempts, record.failed) == (wire_failures + 1, wire_failures)  # wire outcome is unchanged
     assert mock_serial_port.write.call_count == int(row["queries"])
@@ -711,7 +718,7 @@ def test_two_non_x4_failures_are_joined_and_both_cells_blank(make):
     row = read_dicts(obj)[0]
     assert row["error"] == "X5 TimeoutError: lost; X6 ResponseError: garbled"
     assert (row["X5"], row["X6"], row["X7"]) == ("", "", "7")
-    assert (row["queries"], row["failed"]) == ("5", "2")
+    assert (row["queries"], row["failed"]) == ("8", "2")
 
 
 @pytest.mark.parametrize("variable", ["X5", "X6", "X7"])
@@ -760,6 +767,7 @@ def test_finished_x4_failure_keeps_polling_after_real_gap(manager, mock_serial_p
         b":*!G X4#": b"" if failure_kind == "no_reply" else b"ERROR:VAR_ERROR\n",
         b":*!G X5#": b"BINARY:H\n" + struct.pack("<H", 5),
         b":*!G X6#": b"BINARY:i\n" + struct.pack("<i", -6), b":*!G X7#": b"BINARY:B\n\x01",
+        **NEW_REPLIES,
     })
     if failure_kind == "retry_exhausted":
         fail_writes(mock_serial_port, wire, {b":*!G X4#": 6})
@@ -790,12 +798,12 @@ def test_finished_x4_failure_keeps_polling_after_real_gap(manager, mock_serial_p
 
     obj, _ = make(query)  # real stop-event wait: do not inject a fake 20 ms gap
     obj.poll_once()
-    assert wire.written[-3:] == [b":*!G X5#", b":*!G X6#", b":*!G X7#"]
+    assert wire.written[-6:] == [b":*!G X5#", b":*!G X6#", b":*!G X7#", b":*!G X8#", b":*!G X9#", b":*!G C26#"]
     assert stamps["x5_start"] - stamps["x4_return"] >= vl.X4_GAP_S
     row = read_dicts(obj)[0]
-    assert [row[v] for v in SINGLES] == ["", "5", "-6", "1"]
+    assert [row[v] for v in SINGLES] == ["", "5", "-6", "1", "200", "1", "3"]
     retries_exhausted = failure_kind not in ("no_reply", "invalid_text")
-    assert (row["queries"], row["failed"]) == (("10", "6") if retries_exhausted else ("5", "1"))
+    assert (row["queries"], row["failed"]) == (("13", "6") if retries_exhausted else ("8", "1"))
     assert mock_serial_port.write.call_count == int(row["queries"])
     assert row["error"].startswith("X4 ConnectionError:" if retries_exhausted else "X4 ResponseError:")
     failure, = failures
@@ -814,6 +822,7 @@ def test_real_x4_queue_wait_timeout_stops_poll_and_preserves_dropped_ids(
         b":*!G X4#": b"BINARY:H\n" + struct.pack("<H", 4),
         b":*!G X5#": b"BINARY:H\n" + struct.pack("<H", 5),
         b":*!G X6#": b"BINARY:i\n" + struct.pack("<i", -6), b":*!G X7#": b"BINARY:B\n\x01",
+        **NEW_REPLIES,
     })
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     execute, send = manager._execute_command_with_retry, manager.send_command
@@ -857,7 +866,7 @@ def test_real_x4_queue_wait_timeout_stops_poll_and_preserves_dropped_ids(
             assert calls == [["T1", "T2", "X3"], ["X4"]]
             assert wire.written == [b":*!G T1,T2,X3#"]  # X4 is still held, not finished
             row = read_dicts(obj)[0]
-            assert [row[v] for v in SINGLES] == ["", "", "absent" if dropped else "", ""]
+            assert [row[v] for v in SINGLES] == ["", "", "absent" if dropped else "", "", "", "", ""]
             assert (row["queries"], row["failed"]) == ("2", "1")
             assert row["error"].startswith("X4 TimeoutError:")
             assert obj._after_backoff and obj._next_due == vl.BACKOFF_S
