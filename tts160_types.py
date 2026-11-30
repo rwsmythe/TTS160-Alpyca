@@ -27,13 +27,13 @@ class CommandType(IntEnum):
 class V357Category(str, Enum):
     """v357 binary protocol variable categories."""
     TRACKING = 'T'    # Position, RA/Dec, alignment quaternion (max ID: 32)
-    CONTROL = 'C'     # Park, location, date/time, speeds (max ID: 25)
+    CONTROL = 'C'     # Park, location, date/time, speeds, goto result (max ID: 26)
     MOUNT = 'M'       # Motor config, ticks, field rotation (max ID: 16)
     ALIGNMENT = 'A'   # Star positions, alignment status, V1 monitor (max ID: 22)
     LX200 = 'L'       # Slew state, sync, goto flags (max ID: 12)
     MOTOR = 'O'       # Jerk, position, numerator/denominator (max ID: 16)
     DISPLAY = 'D'     # Menu state, scroll flags (max ID: 5)
-    COMPUTED = 'X'    # Real-time alt/az, free memory (max ID: 7)
+    COMPUTED = 'X'    # Real-time alt/az, free memory (max ID: 9 in the campaign debug build, else 3)
 
 
 class TrackingVar(IntEnum):
@@ -74,8 +74,8 @@ class TrackingVar(IntEnum):
 
 class ControlVar(IntEnum):
     """Control category (C) variable IDs."""
-    GOTO_SPEED_H = 1         # uint8: Horizontal goto speed
-    GOTO_SPEED_E = 2         # uint8: Elevation goto speed
+    GOTO_SPEED_H = 1         # uint8: H, index of the fastest goto speed entry, the constant 0
+    GOTO_SPEED_E = 2         # uint8: E, index of the fastest goto speed entry, the constant 0
     GUIDE_SPEED_H = 3        # uint8: Horizontal guide speed
     GUIDE_SPEED_E = 4        # uint8: Elevation guide speed
     PARK_FLAG = 5            # uint8: Park status flag
@@ -99,6 +99,16 @@ class ControlVar(IntEnum):
     TIME_HOUR = 23           # uint8: Time hour
     TIME_MINUTE = 24         # uint8: Time minute
     TIME_SECOND = 25         # uint8: Time second
+    GOTO_RESULT = 26         # uint8: How the last goto ended, a GotoResult code 0 to 4 (read only)
+
+
+class GotoResult(IntEnum):
+    """The five codes of ControlVar.GOTO_RESULT (C26), the firmware's goto_result_t."""
+    NONE = 0                 # No goto since power-on, or one running
+    DONE = 1                 # Completed at its target
+    ABORTED = 2              # Aborted by a link stop or a handpad CANCEL
+    LIMIT_ALTITUDE = 3       # Ended by an altitude limit stop
+    LIMIT_CABLE = 4          # Ended by a cable limit stop
 
 
 class MountVar(IntEnum):
@@ -118,7 +128,7 @@ class MountVar(IntEnum):
     FIELD_ROT_RANGE = 13     # int32: Field rotation tick range
     FIELD_ROT_ANGLE = 14     # float: Field rotation angle (radians)
     FIELD_ROT_DIRECTION = 15 # uint8: Field rotation direction
-    CLOCK_FREQ = 16          # uint32: Clock frequency (Hz)
+    CLOCK_FREQ = 16          # uint32: Timer1 clock frequency (Hz), the constant 57600
 
 
 class AlignmentVar(IntEnum):
@@ -205,6 +215,11 @@ class ComputedVar(IntEnum):
     LOOP_MAX_TICKS = 5       # uint16: Maximum loop ticks since boot (1/960 s; campaign debug build only)
     CABLE_REF_TICKS = 6      # int32: Cable-reference azimuth H - N x Ticks_Per_Round.H, ticks (campaign debug only)
     CLOCK_VALID = 7          # uint8: Last clock read gave a valid date (0 / 1; campaign debug build only)
+    # uint8: Timer2 counts of 128 CPU cycles, the limit block's longest duration
+    # (since power-on, saturated at 255; campaign debug build only)
+    T2_LIMIT_MAX = 8
+    # uint8: 1 while alignment points 2 and 3 need a new point 1, else 0 (campaign debug build only)
+    ALIGN_POINTS_CLOSED = 9
 
 
 class SetCommand(IntEnum):
@@ -365,8 +380,8 @@ VARIABLE_TYPES: Dict[Tuple[str, int], str] = {
     ('T', 32): 'q',   # INV_QUAT
 
     # Control variables
-    ('C', 1): 'B',    # GOTO_SPEED_H
-    ('C', 2): 'B',    # GOTO_SPEED_E
+    ('C', 1): 'B',    # GOTO_SPEED_H (index of the fastest goto speed entry, the constant 0)
+    ('C', 2): 'B',    # GOTO_SPEED_E (index of the fastest goto speed entry, the constant 0)
     ('C', 3): 'B',    # GUIDE_SPEED_H
     ('C', 4): 'B',    # GUIDE_SPEED_E
     ('C', 5): 'B',    # PARK_FLAG
@@ -390,6 +405,7 @@ VARIABLE_TYPES: Dict[Tuple[str, int], str] = {
     ('C', 23): 'B',   # TIME_HOUR
     ('C', 24): 'B',   # TIME_MINUTE
     ('C', 25): 'B',   # TIME_SECOND
+    ('C', 26): 'B',   # GOTO_RESULT (GotoResult 0 to 4)
 
     # Mount variables
     ('M', 1): 'B',    # TELESCOPE_MOUNTING
@@ -407,7 +423,7 @@ VARIABLE_TYPES: Dict[Tuple[str, int], str] = {
     ('M', 13): 'i',   # FIELD_ROT_RANGE
     ('M', 14): 'f',   # FIELD_ROT_ANGLE
     ('M', 15): 'B',   # FIELD_ROT_DIRECTION
-    ('M', 16): 'I',   # CLOCK_FREQ
+    ('M', 16): 'I',   # CLOCK_FREQ (the constant 57600)
 
     # Alignment variables
     ('A', 1): 'B',    # ALIGN_STATUS
@@ -481,6 +497,8 @@ VARIABLE_TYPES: Dict[Tuple[str, int], str] = {
     ('X', 5): 'H',    # LOOP_MAX_TICKS (1/960 s)
     ('X', 6): 'i',    # CABLE_REF_TICKS (ticks, signed)
     ('X', 7): 'B',    # CLOCK_VALID (0 / 1)
+    ('X', 8): 'B',    # T2_LIMIT_MAX (Timer2 counts of 128 CPU cycles)
+    ('X', 9): 'B',    # ALIGN_POINTS_CLOSED (0 / 1)
 }
 
 

@@ -6,9 +6,10 @@ where TTS160config.toml is read.
 T31 and T32 are rejected because their quaternion decoding is unsupported.
 C17 and C18 (site longitude and latitude) are rejected and must never be logged.
 
-X3 to X7 are always polled in addition to the configured list, which may not name them.
-X3 joins the ordinary chunks. X4 to X7 are each asked in a query of their own, because a
-firmware without them answers the whole query with the text ERROR:PARSE_ERROR. Two consecutive
+X3 to X9 and C26 (the goto result) are always polled in addition to the configured list,
+which may not name them. X3 joins the ordinary chunks. X4 to X9 and C26 are each asked in a
+query of their own, in that order, because a firmware without them answers the whole query
+with the text ERROR:PARSE_ERROR. Two consecutive
 such answers drop that id for the session; any other failure is an ordinary failed read.
 After an X4 that timed out waiting for execution (the queue-wait TimeoutError), nothing
 more is asked in that poll. Unasked live ids have blank cells; dropped ids stay ABSENT.
@@ -17,9 +18,9 @@ X4_GAP_S before continuing with the remaining live ids, and error rows follow th
 FAILURES_BEFORE_BACKOFF rule. This 20 ms spacing is not guaranteed on a link
 that has already timed out for 30 s: the transport may still execute its abandoned request.
 Each row counts wire attempts in queries and attempts without a valid answer in failed
-(a not-found text is a valid answer only for a single-id X4 to X7 query).
+(a not-found text is a valid answer only for a single-id X4 to X9 or C26 query).
 A recovered retry row intentionally has failed >= 1 and an empty error column.
-An X4 to X7 cell reads ABSENT when the id answered not-found or
+An X4 to X9 or C26 cell reads ABSENT when the id answered not-found or
 has been dropped; failed or unasked live ids have blank cells.
 """
 
@@ -48,7 +49,8 @@ MIN_INTERVAL_S = 1.0
 BACKOFF_S = 30.0
 FAILURES_BEFORE_BACKOFF = 2
 CHUNKED_FIXED_VARIABLES: tuple[str, ...] = ("X3",)
-SINGLE_ID_VARIABLES: tuple[str, ...] = ("X4", "X5", "X6", "X7")
+# C26 is ControlVar.GOTO_RESULT (a GotoResult code); a firmware before build 3 answers it not-found.
+SINGLE_ID_VARIABLES: tuple[str, ...] = ("X4", "X5", "X6", "X7", "X8", "X9", "C26")
 FIXED_VARIABLES: tuple[str, ...] = (*CHUNKED_FIXED_VARIABLES, *SINGLE_ID_VARIABLES)
 # What query_variables raises when the mount answers the text frame "ERROR:PARSE_ERROR\n".
 NOT_FOUND_MESSAGE = "Expected binary response for v357 query, got text: ERROR:PARSE_ERROR\n"
@@ -94,7 +96,7 @@ def chunk_variables(variables: Sequence[str], size: int = BINARY_MAX_VARS_PER_CO
 
 
 def header_row(variables: Sequence[str]) -> list[str]:
-    """Return the fixed-width CSV header: the configured ids, X3 to X7, the query counts, the error."""
+    """Return the fixed-width CSV header: the configured ids, X3 to X9, C26, the query counts, the error."""
     return ["utc", "elapsed_s", *variables, *FIXED_VARIABLES, "queries", "failed", "error"]
 
 
