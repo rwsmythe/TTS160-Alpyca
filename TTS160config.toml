@@ -4,8 +4,8 @@ title = "TTS160 Alpaca Driver"
 dev_port = "COM5"
 
 [site]
-site_latitude = 21.378317833333334
-site_longitude = -157.93932816666666
+site_latitude = 21.3833
+site_longitude = -157.9333
 site_elevation = 14.6
 
 [driver]
